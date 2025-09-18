@@ -32,6 +32,7 @@ class BitbucketProvider(GitProvider):
         s.headers["Content-Type"] = "application/json"
 
         self.auth_type = get_settings().get("BITBUCKET.AUTH_TYPE", "bearer")
+        self._cached_oauth_token = None  # Cache OAuth token to avoid repeated API calls
 
         try:
             def get_token(token_name, auth_type_name):
@@ -104,7 +105,8 @@ class BitbucketProvider(GitProvider):
         try:
             url = (f"https://api.bitbucket.org/2.0/repositories/{self.workspace_slug}/{self.repo_slug}/src/"
                    f"{self.pr.destination_branch}/.pr_agent.toml")
-            response = requests.request("GET", url, headers=self.headers)
+            headers = self._get_auth_headers()
+            response = requests.request("GET", url, headers=headers)
             if response.status_code == 404:  # not found
                 return ""
             contents = response.text.encode('utf-8')
@@ -458,8 +460,10 @@ class BitbucketProvider(GitProvider):
                 "path": file
             },
         })
+        headers = self._get_auth_headers()
+        headers["Content-Type"] = "application/json"  # Ensure Content-Type for JSON payload
         response = requests.request(
-            "POST", self.bitbucket_comment_api_url, data=payload, headers=self.headers
+            "POST", self.bitbucket_comment_api_url, data=payload, headers=headers
         )
         return response
 
@@ -520,7 +524,8 @@ class BitbucketProvider(GitProvider):
     def get_repo_default_branch(self):
         try:
             url_repo = f"https://api.bitbucket.org/2.0/repositories/{self.workspace_slug}/{self.repo_slug}/"
-            response_repo = requests.request("GET", url_repo, headers=self.headers).json()
+            headers = self._get_auth_headers()
+            response_repo = requests.request("GET", url_repo, headers=headers).json()
             return response_repo['mainbranch']['name']
         except:
             return self.pr.destination_branch
@@ -578,6 +583,26 @@ class BitbucketProvider(GitProvider):
     def _get_pr(self):
         return self._get_repo().pullrequests.get(self.pr_num)
 
+    def _get_auth_headers(self):
+        """
+        Get authentication headers based on auth type, with OAuth token caching
+        """
+
+        if self.auth_type == "oauth":
+            if not self._cached_oauth_token:
+                try:
+                    self._cached_oauth_token = self._get_oauth_access_token()
+                except Exception as e:
+                    get_logger().error(f"Failed to get OAuth token: {e}")
+                    return {}
+            else:
+                headers = self.headers.copy() if self.headers else {}
+            headers["Authorization"] = f"Bearer {self._cached_oauth_token['access_token']}"
+            return headers
+        else:
+            # For basic/bearer auth, use existing headers
+            return self.headers.copy() if self.headers else {}
+
     def _get_oauth_access_token(self):
         """
         Exchange OAuth consumer credentials for an access token using client credentials flow
@@ -622,7 +647,8 @@ class BitbucketProvider(GitProvider):
                 branch = self.pr.data["destination"]["commit"]["hash"]
             url = (f"https://api.bitbucket.org/2.0/repositories/{self.workspace_slug}/{self.repo_slug}/src/"
                    f"{branch}/{file_path}")
-            response = requests.request("GET", url, headers=self.headers)
+            headers = self._get_auth_headers()
+            response = requests.request("GET", url, headers=headers)
             if response.status_code == 404:  # not found
                 return ""
             contents = response.text
@@ -642,7 +668,7 @@ class BitbucketProvider(GitProvider):
             "message": message,
             "branch": branch
         }
-        headers = {'Authorization': self.headers['Authorization']} if 'Authorization' in self.headers else {}
+        headers = self._get_auth_headers()
         try:
             requests.request("POST", url, headers=headers, data=data, files=files)
         except Exception:
@@ -650,12 +676,14 @@ class BitbucketProvider(GitProvider):
 
     def _get_pr_file_content(self, remote_link: str):
         try:
-            response = requests.request("GET", remote_link, headers=self.headers)
+            headers = self._get_auth_headers()
+            response = requests.request("GET", remote_link, headers=headers)
             if response.status_code == 404:  # not found
                 return ""
             contents = response.text
             return contents
-        except Exception:
+        except Exception as e:
+            get_logger().warning(f"_get_pr_file_content - Exception for URL {remote_link}: {e}")
             return ""
 
     def get_commit_messages(self):
@@ -669,21 +697,7 @@ class BitbucketProvider(GitProvider):
 
         })
 
-        headers = self.headers.copy()
-
-        # Add authorization header based on auth type
-        if self.auth_type == "basic":
-            headers["Authorization"] = f"Basic {self.basic_token}"
-        elif self.auth_type == "bearer":
-            headers["Authorization"] = f"Bearer {self.bearer_token}"
-        elif self.auth_type == "oauth":
-            # For OAuth, we need to get the access token
-            try:
-                access_token_data = self._get_oauth_access_token()
-                headers["Authorization"] = f"Bearer {access_token_data['access_token']}"
-            except Exception as e:
-                get_logger().error(f"Failed to get OAuth token for API request: {e}")
-                raise
+        headers = self._get_auth_headers()
 
         response = requests.request("PUT", self.bitbucket_pull_request_api_url, headers=headers, data=payload)
         try:
