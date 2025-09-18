@@ -502,6 +502,9 @@ class BitbucketProvider(GitProvider):
             else:
                 get_logger().error(f"Could not publish inline comment {comment}")
 
+    def get_pr_id(self):
+        return self.pr_num
+
     def get_title(self):
         return self.pr.title
 
@@ -666,7 +669,23 @@ class BitbucketProvider(GitProvider):
 
         })
 
-        response = requests.request("PUT", self.bitbucket_pull_request_api_url, headers=self.headers, data=payload)
+        headers = self.headers.copy()
+
+        # Add authorization header based on auth type
+        if self.auth_type == "basic":
+            headers["Authorization"] = f"Basic {self.basic_token}"
+        elif self.auth_type == "bearer":
+            headers["Authorization"] = f"Bearer {self.bearer_token}"
+        elif self.auth_type == "oauth":
+            # For OAuth, we need to get the access token
+            try:
+                access_token_data = self._get_oauth_access_token()
+                headers["Authorization"] = f"Bearer {access_token_data['access_token']}"
+            except Exception as e:
+                get_logger().error(f"Failed to get OAuth token for API request: {e}")
+                raise
+
+        response = requests.request("PUT", self.bitbucket_pull_request_api_url, headers=headers, data=payload)
         try:
             if response.status_code != 200:
                 get_logger().info(f"Failed to update description, error code: {response.status_code}")
