@@ -597,8 +597,8 @@ class BitbucketProvider(GitProvider):
                     return {}
             else:
                 headers = self.headers.copy() if self.headers else {}
-            headers["Authorization"] = f"Bearer {self._cached_oauth_token['access_token']}"
-            return headers
+                headers["Authorization"] = f"Bearer {self._cached_oauth_token['access_token']}"
+                return headers
         else:
             # For basic/bearer auth, use existing headers
             return self.headers.copy() if self.headers else {}
