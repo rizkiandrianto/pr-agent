@@ -19,14 +19,46 @@ pipelines:
 
    - CONFIG__GIT_PROVIDER: `bitbucket`
    - OPENAI__KEY: `<your key>`
-   - BITBUCKET__AUTH_TYPE: `basic` or `bearer` (default is `bearer`)
+   - BITBUCKET__AUTH_TYPE: `basic`, `bearer` (default), or `oauth`
    - BITBUCKET__BEARER_TOKEN: `<your token>` (required when auth_type is bearer)
    - BITBUCKET__BASIC_TOKEN: `<your token>` (required when auth_type is basic)
+   - BITBUCKET__OAUTH_CONSUMER_KEY: `<your consumer key>` (required when auth_type is oauth)
+   - BITBUCKET__OAUTH_CONSUMER_SECRET: `<your consumer secret>` (required when auth_type is oauth)
 
-You can get a Bitbucket token for your repository by following Repository Settings -> Security -> Access Tokens.
-For basic auth, you can generate a base64 encoded token from your username:password combination.
+**Authentication Methods:**
+
+- **Bearer Token**: You can get a Bitbucket token for your repository by following Repository Settings -> Security -> Access Tokens.
+- **Basic Auth**: Generate a base64 encoded token from your username:password combination.
+- **OAuth Consumer** (Recommended): Create an OAuth consumer in your Bitbucket workspace:
+  1. Go to your Bitbucket workspace settings
+  2. Navigate to Settings > OAuth consumers under Apps and features
+  3. Click "Add consumer"
+  4. Fill in the consumer details and save
+  5. Use the generated Key as `OAUTH_CONSUMER_KEY` and Secret as `OAUTH_CONSUMER_SECRET`
 
 Note that comments on a PR are not supported in Bitbucket Pipeline.
+
+## Local Development with .secrets.toml
+
+For local development, you can configure authentication in your `.secrets.toml` file:
+
+```toml
+[bitbucket]
+# Choose one authentication method:
+
+# Option 1: Bearer Token (default)
+auth_type = "bearer"
+bearer_token = "your_bearer_token_here"
+
+# Option 2: Basic Authentication
+auth_type = "basic"
+basic_token = "your_base64_encoded_token_here"
+
+# Option 3: OAuth Consumer (recommended)
+auth_type = "oauth"
+oauth_consumer_key = "your_consumer_key_here"
+oauth_consumer_secret = "your_consumer_secret_here"
+```
 
 ## Bitbucket Server and Data Center
 

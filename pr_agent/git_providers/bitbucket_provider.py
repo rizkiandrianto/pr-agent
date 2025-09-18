@@ -52,6 +52,12 @@ class BitbucketProvider(GitProvider):
                 if not self.bearer_token:
                     self.bearer_token = get_token("bearer_token", "Bearer")
                 s.headers["Authorization"] = f"Bearer {self.bearer_token}"
+            elif self.auth_type == "oauth":
+                self.oauth_consumer_key = get_settings().get("BITBUCKET.OAUTH_CONSUMER_KEY", None)
+                self.oauth_consumer_secret = get_settings().get("BITBUCKET.OAUTH_CONSUMER_SECRET", None)
+                if not self.oauth_consumer_key or not self.oauth_consumer_secret:
+                    raise ValueError("OAuth consumer auth requires both OAUTH_CONSUMER_KEY and OAUTH_CONSUMER_SECRET")
+                # OAuth will be handled by the atlassian library, no need to set headers here
             else:
                  raise ValueError(f"Unsupported auth_type: {self.auth_type}")
 
@@ -60,7 +66,24 @@ class BitbucketProvider(GitProvider):
             raise
 
         self.headers = s.headers
-        self.bitbucket_client = Cloud(session=s)
+
+        # Initialize Bitbucket Cloud client based on auth type
+        if self.auth_type == "oauth":
+            # For OAuth consumer, exchange credentials for access token first
+            try:
+                access_token_data = self._get_oauth_access_token()
+                # Create proper OAuth2 dictionary for the atlassian library
+                oauth2_dict = {
+                    "client_id": self.oauth_consumer_key,
+                    "token": access_token_data
+                }
+                self.bitbucket_client = Cloud(oauth2=oauth2_dict)
+            except Exception as e:
+                get_logger().error(f"Failed to initialize OAuth2 authentication: {e}")
+                raise ValueError(f"OAuth2 initialization failed: {e}") from e
+        else:
+            # For basic and bearer token authentication, use the session with headers
+            self.bitbucket_client = Cloud(session=s)
         self.max_comment_length = 31000
         self.workspace_slug = None
         self.repo_slug = None
@@ -552,6 +575,42 @@ class BitbucketProvider(GitProvider):
     def _get_pr(self):
         return self._get_repo().pullrequests.get(self.pr_num)
 
+    def _get_oauth_access_token(self):
+        """
+        Exchange OAuth consumer credentials for an access token using client credentials flow
+        """
+        try:
+            token_url = "https://bitbucket.org/site/oauth2/access_token"
+
+            # Prepare request data for client credentials grant
+            data = {
+                'grant_type': 'client_credentials',
+                'client_id': self.oauth_consumer_key,
+                'client_secret': self.oauth_consumer_secret
+            }
+
+            # Make token exchange request
+            response = requests.post(token_url, data=data)
+            response.raise_for_status()
+
+            token_data = response.json()
+
+            # Validate token response
+            if 'access_token' not in token_data:
+                raise ValueError("OAuth token response missing access_token")
+
+            return {
+                'access_token': token_data['access_token'],
+                'token_type': token_data.get('token_type', 'Bearer')
+            }
+
+        except requests.RequestException as e:
+            get_logger().error(f"Failed to obtain OAuth access token: {e}")
+            raise ValueError(f"OAuth token exchange failed: {e}") from e
+        except (KeyError, ValueError) as e:
+            get_logger().error(f"Invalid OAuth token response: {e}")
+            raise ValueError(f"Invalid OAuth token response: {e}") from e
+
     def get_pr_file_content(self, file_path: str, branch: str) -> str:
         try:
             if branch == self.pr.source_branch:
@@ -639,6 +698,10 @@ class BitbucketProvider(GitProvider):
         elif self.auth_type == "bearer":
             # Bearer token
             clone_url = f"{scheme}x-token-auth:{self.bearer_token}@bitbucket.org{base_url}"
+        elif self.auth_type == "oauth":
+            # OAuth consumer auth - use consumer key as username for git clone
+            # For OAuth consumer authentication with git, we use the consumer key as username
+            clone_url = f"{scheme}{self.oauth_consumer_key}:{self.oauth_consumer_secret}@bitbucket.org{base_url}"
         else:
             # This case should ideally not be reached if __init__ validates auth_type
             get_logger().error(f"Unsupported or uninitialized auth_type: {getattr(self, 'auth_type', 'N/A')}. Returning None")
